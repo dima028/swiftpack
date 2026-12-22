@@ -31,6 +31,20 @@ multiply-adds and dominates the runtime; the first three are `O(N*M)`.
 Only the upper triangle is computed and then mirrored into the lower
 triangle.
 
+#### Hardware note
+All GFLOP/s numbers below are for N = M = 512 on the Dell Inspiron 5482 (Core i7-8565U, 4 cores, theoretical peak of 115.2 GFLOP/s). One call to the kernel is about 136 MFLOP (N*M*(M-1) + 7*N*M), so 1 GFLOP/s corresponds to roughly 136 ms per call.
+
+#### Gold standard reference point: Intel MKL
+
+Before optimizing, we need a goal to measure against. The Intel Math Kernel Library (MKL) gives us a highly tuned implementation of the same computation.
+
+The crux of the correlation kernel is a matrix multiplication of the transposed data with the data itself. NumPy does not run this itself, it hands it to a BLAS library, so for the reference measurement a separate conda environment was set up where NumPy calls MKL instead. The number of threads (1 or 4) was set with the threadpoolctl library.
+
+- MKL, 1 thread: about 30 GFLOP/s
+- MKL, 4 threads: 3.66 ms, about 36.6 GFLOP/s
+
+Please note that this is not a fair 1:1 comparison to the whole correlation kernel described in the rest of this markdown and implemented in the code as MKL only computes the _correlation matrix_ stage, it does not include the mean, standard deviation, centering and scaling. That said, I wrote a separate script to split up the stages and time their executions and saw that the correlation matrix stage in the vectorization kernel took 4.57 ms to run, which is 80% as fast as Intel's mkl implementation.
+
 ### 0- naive baseline
 
 The simplest implementation is the direct loop nest:
@@ -454,14 +468,14 @@ needed.
 
 ### 7- hoist
 
-Hoist a simple arithmetic outside of a loop:
+Hoisting moves a simple arithmetic operation out of a loop. In the center and reduce stage, float_n ** 0.5 was recomputed for every element of the N x M matrix, even though it never changes:
 
-```
+```python
 @njit(parallel=True, fastmath=True)
 def correlation_hoist_7(data, corr, mean, stddev):
     n, m = data.shape
     float_n = float(n)
-    scale = float_n ** 0.5  # we hoist this calculation outside of the center and reduce loop
+    scale = float_n ** 0.5 # hoisted out of the center and reduce loop, saves m*n operations
     bs = BLOCK_SIZE
 
     ...
@@ -472,29 +486,169 @@ def correlation_hoist_7(data, corr, mean, stddev):
             data[i, j] = (data[i, j] - mean[j]) / (scale * stddev[j])
     ...
 ```
-Marginal improvement is seen.
 
-### 8 - vectorization
-Replaced cases of division with inverse multiplication, where possible
+The improvement is marginal: 20.2 GFLOP/s, up from 19.5.
 
-### 9 - skip wasted iterations
-Because the correlation matrix is symmetrical, we only need the upper half of the triangle. Iterations over the lower half is redundant, therefore we can skip them.
+### 8- vectorization
 
-### 10 - larger tiles
-I used tile sizes 0.5*bs, 2*bs, and 4*bs; however bs was the best result so I rejected this change
+With the correlation matrix running through BLAS, the first three stages now make up a larger share of the runtime, so they are the next target. Two observations guide this step:
 
-## Things that didn't work and things that might
+- Data access is optimized when the innermost loop walks along a row (the data is stored row-wise).
+- Division is an expensive operation due to the complexity of the hardware.
 
-Didn't work:
-- sentinels: there is no padding as the data size 512 is a multiple of batch size 32
-- unrolled k: no impact. i believe this is bc this is sometimes done automatically by the compiler
-- larger and smaller tiles: (0.5x, 2x, 4x) all yielded lower results 
+To address the first point, we reorder the mean and standard deviation loops back to ij order from ji so that the inner loop is contiguous. The per-column sums accumulate into mean[j] and stddev[j], which means the two passes can no longer be fused. The number of divisions is also reduced: the scale factor 1 / (sqrt(N) * stddev[j]) is computed once per column into inv[j], and the center and reduce stage multiplies by it instead of dividing for each of the N*M elements.
 
-Potential next steps:
-- replace np.dot with register-tiled 4x4 kernel,
-- find an O(1) way to mirror the upper triangle against the lower triangle (currently O((N/bs)*(M/bs)) = O(N*M/bs^2))
-- remove conditionals in helper and see if iterating over the whole matrix has a better tradeoff than skipping then mirroring
-- implement microkernel in tiles
+```
+python
+@njit(parallel=True, fastmath=True)
+def correlation_vector_8(data, corr, mean, stddev):
+    n, m = data.shape
+    float_n = float(n)
+    inv_float_n = 1 / float_n
+    scale = float_n ** 0.5
+    bs = BLOCK_SIZE
+    inv = np.empty(m)
+
+    # init mean and stddev
+    for j in range(m):
+        mean[j] = 0.0
+        stddev[j] = 0.0
+
+    # column means: accumulate row by row into mean[j]
+    for i in range(n):
+        for j in range(m):
+            mean[j] += data[i, j]
+    for j in range(m):
+        mean[j] *= inv_float_n
+
+    # column std devs: accumulate squared deviations into stddev[j]
+    for i in range(n):
+        for j in range(m):
+            d = data[i, j] - mean[j]
+            stddev[j] += d * d
+    for j in range(m):
+        s = (stddev[j] * inv_float_n) ** 0.5
+        stddev[j] = 1.0 if s <= EPS else s
+        inv[j] = 1.0 / (scale * stddev[j])
+
+    # Center and reduce the data
+    for i in range(n):
+        for j in range(m):
+            data[i, j] = (data[i, j] - mean[j]) * inv[j] # multiplying vectorizes cleaner than dividing
+
+    # Correlation matrix: same blocked np.dot as before
+    ...
+```
+
+This is the best result on the ladder: 31.7 GFLOP/s, which is 87% of the 4-thread MKL result* (36.6 GFLOP/s). Looking at the correlation matrix stage alone, it takes 4.57 ms compared to MKL's 3.66 ms, so it runs at 80% of MKL's speed.
+
+* keeping in mind that the MKL result accounts only for the correlation matrix stage, and not all the stages that our vectorization kernel implements in correlation, so this comparison is purely anecdotal.
+
+### 9- skip wasted iterations
+
+Because the correlation matrix is symmetric, only the upper triangle needs to be computed. Any iteration over the lower half is redundant, so the helper skips the cells where j <= i and relies on the mirror stage to fill in the rest:
+
+```
+python
+@njit(inline='always', fastmath=True)
+def _block_helper_skip_iters(data, corr, b, bs):
+    n, m = data.shape
+    i0 = b * bs
+    i1 = min(i0 + bs, m)
+
+    for i in range(i0, i1):
+        corr[i, i] = 1.0
+        for j in range(i + 1, m):
+            corr[i, j] = 0.0
+
+    for k0 in range(0, n, bs):
+        k1 = min(k0 + bs, n)
+        for j0 in range(i0, m, bs):
+            j1 = min(j0 + bs, m)
+            for i in range(i0, i1):
+                js = max(j0, i + 1) # only perform upper triangle, then mirror
+                for k in range(k0, k1):
+                    dik = data[k, i]
+                    for j in range(js, j1):
+                        corr[i, j] += dik * data[k, j]
+```
+This did not help. The result was 19.2 GFLOP/s, a drop from the 31.7 GFLOP/s of vectorization, so the change was not carried forward and the later steps build on step 8.
+
+#TODO: in the benchmark file correlation_skip_iters_9 still calls _block_helper_np_dot, not _block_helper_skip_iters. Confirm which version produced the 19.2 GFLOP/s, and explain why it is slower.
+
+### 10- larger tiles
+
+The tile size was also varied. Tiles of 0.5x, 2x, and 4x the original BLOCK_SIZE of 32 were tried, and all of them gave lower results than 32, so the change was rejected. The 4x version (bs = 128) reached 14.4 GFLOP/s:
+
+```
+python
+@njit(parallel=True, fastmath=True)
+def correlation_larger_tile_10(data, corr, mean, stddev):
+    n, m = data.shape
+    ...
+    bs = int(BLOCK_SIZE * 4)
+    ...
+```
+
+There are two reasons to expect this. A 128 x 128 float64 tile is 128 KB, which no longer fits in the 32 KB L1 data cache. And with bs = 128 there are only nb = 4 blocks, so after pairing the prange has just 2 iterations to spread across 4 cores, and half of the cores sit idle. A block size of 32 fits nicely in the L1 data cache, and leaves nb = 16 blocks to spread across 4 cores, which allows for more even distribution of labour across the cores.
+
+### 11- microkernels
+
+The np.dot helper hands the tile to a general-purpose BLAS np.dot routine. This microkernel experiment tries to beat the np.dot implementation with a small 4x4 register-tiled kernel that we write ourselves. Instead of updating corr[i, j] in memory on every iteration of k, a small tile of corr is held in scalar accumulators for the whole k loop:
+
+```
+python
+@njit(inline='always', fastmath=True)
+def _block_helper_microkernel_d(data, corr, b, bs):
+    n, m = data.shape
+    i0 = b * bs
+    i1 = min(i0 + bs, m)
+
+    for i in range(i0, i1):
+        corr[i, i] = 1.0
+
+    for k0 in range(0, n, bs):
+        k1 = min(k0 + bs, n)
+        for j0 in range(i0, m, bs):
+            j1 = min(j0 + bs, m)
+            for ii in range(i0, i1, 4):
+                for jj in range(j0, j1, 4):
+                    c00 = 0.0; c01 = 0.0; c02 = 0.0; c03 = 0.0
+                    c10 = 0.0; c11 = 0.0; c12 = 0.0; c13 = 0.0
+                    c20 = 0.0; c21 = 0.0; c22 = 0.0; c23 = 0.0
+                    c30 = 0.0; c31 = 0.0; c32 = 0.0; c33 = 0.0
+                    for k in range(k0, k1):
+                        a0 = data[k, ii];     a1 = data[k, ii + 1]
+                        a2 = data[k, ii + 2]; a3 = data[k, ii + 3]
+                        b0 = data[k, jj];     b1 = data[k, jj + 1]
+                        b2 = data[k, jj + 2]; b3 = data[k, jj + 3]
+                        c00 += a0 * b0; c01 += a0 * b1; c02 += a0 * b2; c03 += a0 * b3
+                        c10 += a1 * b0; c11 += a1 * b1; c12 += a1 * b2; c13 += a1 * b3
+                        c20 += a2 * b0; c21 += a2 * b1; c22 += a2 * b2; c23 += a2 * b3
+                        c30 += a3 * b0; c31 += a3 * b1; c32 += a3 * b2; c33 += a3 * b3
+                    # add the 16 accumulators into corr[ii:ii+4, jj:jj+4]
+                    corr[ii, jj] += c00
+                    ...
+                    corr[ii + 3, jj + 3] += c33
+```
+
+Holding 16 independent accumulators hides floating-point latency, removes the per-iteration store to corr (which is also an aliasing barrier that limits vectorization), and gives the compiler fixed trip counts to unroll. Each loaded value of a and b is reused 4 times.
+
+Three variants were tried:
+
+- 4 x 4 microkernel over the upper triangle, then mirroring to the lower triangle
+- 2 x 2 microkernel over the upper triangle, then mirroring to the lower triangle
+- 4 x 4 microkernel over the whole matrix, with no mirror stage
+
+This was ultimately not a faster implementation as the roofline model shows us that the problem is compute bound, not memory bound, and a microkernel ultimately is optimized to enable memory-bound models a better capacity to reuse data.
+
+#TODO: report the GFLOP/s of the 4x4, 2x2, and no-mirror microkernels and how they compare with np.dot.
+
+### 12- panelling
+
+The np.dot helper works on bs x bs tiles (i.e. a 2D tile): 
+
+# stopped here
 
 
 The overall progression is shown in ![Figure 1](correlation.png).
@@ -503,4 +657,4 @@ The table summary is:
 ![Figure 2](bench_results.png)
 
 Finally, we can see from the roofline model that this work is memory bound and would benefit from better tiling or otherwise reusing data:
-![Figure 3](roofline.png)
+![Figure 3](roofline_model.png)
