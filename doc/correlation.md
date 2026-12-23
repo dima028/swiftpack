@@ -7,6 +7,8 @@ Correlation can be defined as:
 - 0: no linear relationship.
 - -1: when one rises, the other falls in perfect lockstep.
 
+![Positively correlated, negatively correlated, and uncorrelated variables](../images/correlation_types.png)
+
 In our example today we are looking at a table with 512 columns (i.e. variables). Classic implementation of correlation in python would require that we compare every column with every other column and fill a 512 x 512 grid. Each cell holds the correlation between two variables. The diagonal is always 1, because a variable would always perfectly match itself. The grid is a mirror image of itself across the diagonal, because “A vs B” is going to have the same correlation value as “B vs A”.
 
 In the code implementation we:
@@ -14,6 +16,10 @@ In the code implementation we:
 - center data: centers the data around 0 by subtracting the mean from each of the values
 - calculate standard deviation and scale data: work together to adjust the scores to be between +1 and -1
 - iterate over the correlation matrix: compare each pair and assign a score
+
+For example, with 3 variables (height, weight and BMI) measured for 6 patients, the input is a 3 x 6 table of values and the output is a 3 x 3 matrix of correlations, symmetric across the diagonal:
+
+![Example input table and output correlation matrix](../images/correlation_inputs_outputs.png)
 
 ## Code optimization
 
@@ -31,6 +37,10 @@ multiply-adds and dominates the runtime; the first three are `O(N*M)`.
 Only the upper triangle is computed and then mirrored into the lower
 triangle.
 
+The five stages of the kernel and their FLOP counts are shown below. For N = M = 512 one call to the kernel is about 136 MFLOP.
+
+![The kernel: stages and FLOP counts](../images/kernel_flops.png)
+
 #### Hardware note
 All GFLOP/s numbers below are for N = M = 512 on the Dell Inspiron 5482 (Core i7-8565U, 4 cores, theoretical peak of 115.2 GFLOP/s). One call to the kernel is about 136 MFLOP (N*M*(M-1) + 7*N*M), so 1 GFLOP/s corresponds to roughly 136 ms per call.
 
@@ -42,6 +52,8 @@ The crux of the correlation kernel is a matrix multiplication of the transposed 
 
 - MKL, 1 thread: about 30 GFLOP/s
 - MKL, 4 threads: 3.66 ms, about 36.6 GFLOP/s
+
+![Intel MKL correlate, 1 thread and 4 threads, N=M=512](../images/mkl_reference.png)
 
 Please note that this is not a fair 1:1 comparison to the whole correlation kernel described in the rest of this markdown and implemented in the code as MKL only computes the _correlation matrix_ stage, it does not include the mean, standard deviation, centering and scaling. That said, I wrote a separate script to split up the stages and time their executions and saw that the correlation matrix stage in the vectorization kernel took 4.57 ms to run, which is 80% as fast as Intel's mkl implementation.
 
@@ -98,6 +110,10 @@ numerical kernels. The benchmark runs it on a smaller problem size (matrix dimen
 The reference result is `np.corrcoef(data, rowvar=False)`. Note that the
 kernel normalizes `data` in place, so the benchmark passes a fresh copy on
 every call.
+
+Timing each stage of the naive version shows that the correlation matrix stage dominates the runtime, and it dominates even more as the matrix grows from 512 x 512 to 2048 x 2048:
+
+![Runtime distribution across stages, naive Python](../images/runtime_distribution_naive.png)
 
 ### 1- loop fusion, njit
 
@@ -423,6 +439,14 @@ memory. Because only the upper triangle is needed, the `j` tiles start at
 the diagonal tile and the diagonal tile is trimmed so only `j > i` is
 touched.
 
+Tiling splits the upper triangle into tiles, and block pairing balances the work across the cores:
+
+![Tiling and block pairing](../images/tiling.png)
+
+The correlation matrix stage takes almost 50% less time after tiling. The new mirror stage costs very little by comparison:
+
+![Impact of tiling on the correlation matrix stage](../images/tiling_impact.png)
+
 The benchmark also explores blocked variants that use `np.dot` on
 sub-blocks, with `np.ascontiguousarray` copies of the tiles
 (`data[k0:k1, i0:i1].T` and `data[k0:k1, j0:j1]`). These are
@@ -544,6 +568,10 @@ This is the best result on the ladder: 31.7 GFLOP/s, which is 87% of the 4-threa
 
 * keeping in mind that the MKL result accounts only for the correlation matrix stage, and not all the stages that our vectorization kernel implements in correlation, so this comparison is purely anecdotal.
 
+The runtime distribution across stages at this point:
+
+![Runtime distribution across stages, vectorization](../images/runtime_distribution_vectorization.png)
+
 ### 9- skip wasted iterations
 
 Because the correlation matrix is symmetric, only the upper triangle needs to be computed. Any iteration over the lower half is redundant, so the helper skips the cells where j <= i and relies on the mirror stage to fill in the rest:
@@ -648,6 +676,8 @@ This was ultimately not a faster implementation as the roofline model shows us t
 
 The np.dot helper works on bs x bs tiles (i.e. 2D tile): each tile of corr is a partial sum over a block of k, accumulated with += over n / bs passes, and block pairing is needed to balance the triangle across threads.
 
+![np.dot helper animation](../images/np_dot_helper.gif)
+
 Panelling changes the unit of work. A panel is a horizontal strip of the corr matrix (i.e. 1D tile): bs rows by all of the columns from the diagonal onwards. We keep the entire row range in memory, so the final correlation values of the strip can be computed immediately with a single np.dot. The helper has no looping of its own:
 
 ```
@@ -661,6 +691,8 @@ def _block_helper_panel(dataT, corr, b, bs):
 ```
 
 The data is transposed once up front with dataT = np.ascontiguousarray(data.T), so each row of dataT is a variable and the dot products walk contiguous memory.
+
+![Panel helper animation](../images/panel_helper.gif)
 
 Panels write to separate rows of corr, so they can run in parallel without worrying about race conditions.
 Since there is no race condition to avoid, the tile pairing from earlier is removed, which saves the overhead of setting it up.
@@ -684,7 +716,11 @@ python
 
 The mirror stage was also tried in three ways: an untiled version that loops over the whole M x M matrix, a version that mirrors one panel row at a time (1D), and a version that mirrors tile by tile (2D, as in step 5).
 
+![Mirror variants: no tile, 1D tile, 2D tile](../images/mirror_tile_experiments.png)
+
 Looking at the stage runtime distribution, most of the savings over vectorization came from panelling.
+
+![Runtime distribution across stages, vectorization versus panelling](../images/runtime_distribution_panelling.png)
 
 #TODO: report GFLOP/s for panelling with and without pairing, and for the three mirror variants.
 
@@ -707,6 +743,8 @@ def _block_helper_panel_mirror(dataT, corr, b, bs):
 
 The driver now only has one parallel loop, for p in prange(nb): _block_helper_panel_mirror(dataT, corr, p, bs), and the mean is scaled with np.multiply(mean, inv_float_n) instead of a loop. This gives 14.1 GFLOP/s.
 
+![Mirroring in the helper animation](../images/mirror_in_helper.gif)
+
 ### 14- panel sizes
 
 Finally, the panel height bs was swept: 8, 16, 32, 64, 128, 256, and 512. Larger panels make better use of memory resources, and since the kernel is not memory bound, this is a good step.
@@ -724,15 +762,19 @@ def correlation_panel_64_26(data, corr, mean, stddev):
 
 A panel size of 64 was selected as the final configuration, but 128 also performed well against the N=M=512 data size.
 
+![GFLOP/s for panel sizes 16 to 512](../images/panel_sizes.png)
+
 #TODO: add the GFLOP/s for each panel size, and the best result.
 
 ### Final runtime distribution and roofline
 
 At the final configuration (panels of 64 for N = M = 512), 9% of the runtime goes to computing the mean and standard deviation and almost 7% to centering and reducing the data; the remainder is the correlation matrix. As N and M increase, the correlation matrix stage dominates the runtime even more, so any further optimization needs to keep targeting it to scale.
 
+![Final runtime distribution across stages](../images/runtime_distribution_final.png)
+
 #### Roofline model:
 
-![Figure 3](roofline_model.png)
+![Figure 3](../images/roofline_model.png)
 
 The Intel MKL implementation sits at 39% of the roof.
 The previous best implementation (vectorization) sat at 34% of the roof, and at 87% of MKL.
@@ -741,7 +783,7 @@ The final implementation sits at 35% of the roof, and at 90% of MKL.
 The final steps are a small delta from the previously optimized code. The roofline also shows the problem is compute bound, which means cheaper mirroring (a cheaper way to fill the lower triangle) would not scale as the matrix grows.
 
 #### Table summary
-![Figure 2](bench_results.png)
+![Figure 2](../images/bench_results.png)
 
 Step	Change	GFLOP/s	Abs Speedup	Rel Speedup
 0	Naive Python	0.004	1x	1x
@@ -761,4 +803,92 @@ Note: Speedups are computed from the GFLOP/s column. The reference points are In
 
 #### Overall progression
 
-The overall progression is shown in ![Figure 1](correlation.png).
+The overall progression is shown in ![Figure 1](../images/correlation.png).
+
+## Appendix: PowerPoint printout
+
+The slides of the presentation *Optimizing Correlation*, in order.
+
+![Slide 1](../images/slides/slide_01.png)
+
+![Slide 2](../images/slides/slide_02.png)
+
+![Slide 3](../images/slides/slide_03.png)
+
+![Slide 4](../images/slides/slide_04.png)
+
+![Slide 5](../images/slides/slide_05.png)
+
+![Slide 6](../images/slides/slide_06.png)
+
+![Slide 7](../images/slides/slide_07.png)
+
+![Slide 8](../images/slides/slide_08.png)
+
+![Slide 9](../images/slides/slide_09.png)
+
+![Slide 10](../images/slides/slide_10.png)
+
+![Slide 11](../images/slides/slide_11.png)
+
+![Slide 12](../images/slides/slide_12.png)
+
+![Slide 13](../images/slides/slide_13.png)
+
+![Slide 14](../images/slides/slide_14.png)
+
+![Slide 15](../images/slides/slide_15.png)
+
+![Slide 16](../images/slides/slide_16.png)
+
+![Slide 17](../images/slides/slide_17.png)
+
+![Slide 18](../images/slides/slide_18.png)
+
+![Slide 19](../images/slides/slide_19.png)
+
+![Slide 20](../images/slides/slide_20.png)
+
+![Slide 21](../images/slides/slide_21.png)
+
+![Slide 22](../images/slides/slide_22.png)
+
+![Slide 23](../images/slides/slide_23.png)
+
+![Slide 24](../images/slides/slide_24.png)
+
+![Slide 25](../images/slides/slide_25.png)
+
+![Slide 26](../images/slides/slide_26.png)
+
+![Slide 27](../images/slides/slide_27.png)
+
+![Slide 28](../images/slides/slide_28.png)
+
+![Slide 29](../images/slides/slide_29.png)
+
+![Slide 30](../images/slides/slide_30.png)
+
+![Slide 31](../images/slides/slide_31.png)
+
+![Slide 32](../images/slides/slide_32.png)
+
+![Slide 33](../images/slides/slide_33.png)
+
+![Slide 34](../images/slides/slide_34.png)
+
+![Slide 35](../images/slides/slide_35.png)
+
+![Slide 36](../images/slides/slide_36.png)
+
+![Slide 37](../images/slides/slide_37.png)
+
+![Slide 38](../images/slides/slide_38.png)
+
+![Slide 39](../images/slides/slide_39.png)
+
+![Slide 40](../images/slides/slide_40.png)
+
+![Slide 41](../images/slides/slide_41.png)
+
+![Slide 42](../images/slides/slide_42.png)
