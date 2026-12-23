@@ -19,7 +19,8 @@ In the code implementation we:
 
 For example, with 3 variables (height, weight and BMI) measured for 6 patients, the input is a 3 x 6 table of values and the output is a 3 x 3 matrix of correlations, symmetric across the diagonal:
 
-![Example input table and output correlation matrix](./images/correlation_inputs_outputs.png)
+![Sample patients with height, weight, and BMI labelled](./images/correlation_inputs_outputs.png)
+![Example input table and output correlation matrix](./images/correlation_inputs_outputs_2.png)
 
 ## Code optimization
 
@@ -50,10 +51,8 @@ Before optimizing, we need a goal to measure against. The Intel Math Kernel Libr
 
 The crux of the correlation kernel is a matrix multiplication of the transposed data with the data itself. NumPy does not run this itself, it hands it to a BLAS library, so for the reference measurement a separate conda environment was set up where NumPy calls MKL instead. The number of threads (1 or 4) was set with the threadpoolctl library.
 
-- MKL, 1 thread: about 30 GFLOP/s
-- MKL, 4 threads: 3.66 ms, about 36.6 GFLOP/s
-
-![Intel MKL correlate, 1 thread and 4 threads, N=M=512](./images/mkl_reference.png)
+- MKL, 1 thread: 5.63 ms or 23.8  GFLOP/s
+- MKL, 4 threads: 3.66 ms or 36.6 GFLOP/s
 
 Please note that this is not a fair 1:1 comparison to the whole correlation kernel described in the rest of this markdown and implemented in the code as MKL only computes the _correlation matrix_ stage, it does not include the mean, standard deviation, centering and scaling. That said, I wrote a separate script to split up the stages and time their executions and saw that the correlation matrix stage in the vectorization kernel took 4.57 ms to run, which is 80% as fast as Intel's mkl implementation.
 
@@ -113,7 +112,45 @@ every call.
 
 Timing each stage of the naive version shows that the correlation matrix stage dominates the runtime, and it dominates even more as the matrix grows from 512 x 512 to 2048 x 2048:
 
-![Runtime distribution across stages, naive Python](./images/runtime_distribution_naive.png)
+<table>
+  <thead>
+    <tr>
+      <th rowspan="2">Matrix Size</th>
+      <th colspan="2">Mean & Standard Deviation</th>
+      <th colspan="2">Center & Reduce</th>
+      <th colspan="2">Correlation Matrix</th>
+    </tr>
+    <tr>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>512 x 512</td>
+      <td>0.926 ms</td>
+      <td>0.5 %</td>
+      <td>0.267 ms</td>
+      <td>0.1 %</td>
+      <td>178.875 ms</td>
+      <td>99.3 %</td>
+    </tr>
+    <tr>
+      <td>2048 x 2048</td>
+      <td>70.030 ms</td>
+      <td>0.1 %</td>
+      <td>7.031 ms</td>
+      <td>0.0 %</td>
+      <td>77,647.196 ms</td>
+      <td>99.9 %</td>
+    </tr>
+  </tbody>
+</table>
+
 
 ### 1- loop fusion, njit
 
@@ -441,12 +478,55 @@ touched.
 
 Tiling splits the upper triangle into tiles, and block pairing balances the work across the cores:
 
-![Tiling and block pairing](./images/tiling.png)
+![Tiling and block pairing](./images/correlation_tiling.png)
 
-The correlation matrix stage takes almost 50% less time after tiling. The new mirror stage costs very little by comparison:
+The correlation matrix stage takes almost 50% less time after tiling, which makes sense as we're cutting the work in half and adding a new (almost negligible) mirror stage:
 
-![Impact of tiling on the correlation matrix stage](./images/tiling_impact.png)
-
+<table>
+  <thead>
+    <tr>
+      <th rowspan="2">Matrix Size</th>
+      <th colspan="2">Mean & Standard Deviation</th>
+      <th colspan="2">Center & Reduce</th>
+      <th colspan="2">Correlation Matrix</th>
+      <th colspan="2">Mirror</th>
+    </tr>
+    <tr>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Before</td>
+      <td>1.474 ms</td>
+      <td>2.9 %</td>
+      <td>0.575 ms</td>
+      <td>1.1 %</td>
+      <td>48.983 ms</td>
+      <td>96.0 %</td>
+      <td>n/a</td>
+      <td>n/a</td>
+    </tr>
+    <tr>
+      <td>After</td>
+      <td>1.498 ms</td>
+      <td>5.0 %</td>
+      <td>0.649 ms</td>
+      <td>2.1 %</td>
+      <td>27.835 ms</td>
+      <td>92.1 %</td>
+      <td>0.237 ms</td>
+      <td>0.8 %</td>
+    </tr>
+  </tbody>
+</table>
 The benchmark also explores blocked variants that use `np.dot` on
 sub-blocks, with `np.ascontiguousarray` copies of the tiles
 (`data[k0:k1, i0:i1].T` and `data[k0:k1, j0:j1]`). These are
@@ -570,7 +650,51 @@ This is the best result on the ladder: 31.7 GFLOP/s, which is 87% of the 4-threa
 
 The runtime distribution across stages at this point:
 
-![Runtime distribution across stages, vectorization](./images/runtime_distribution_vectorization.png)
+<table>
+  <thead>
+    <tr>
+      <th rowspan="2">Matrix Size</th>
+      <th colspan="2">Mean & Standard Deviation</th>
+      <th colspan="2">Center & Reduce</th>
+      <th colspan="2">Correlation Matrix</th>
+      <th colspan="2">Mirror</th>
+    </tr>
+    <tr>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>512 x 512</td>
+      <td>0.438 ms</td>
+      <td>8.0 %</td>
+      <td>0.152 ms</td>
+      <td>2.8 %</td>
+      <td>4.568 ms</td>
+      <td>83.0 %</td>
+      <td>0.344 ms</td>
+      <td>6.3 %</td>
+    </tr>
+    <tr>
+      <td>2048 x 2048</td>
+      <td>7.511 ms</td>
+      <td>0.4 %</td>
+      <td>19.756 ms</td>
+      <td>1.1 %</td>
+      <td>1728.818 ms</td>
+      <td>97.6 %</td>
+      <td>15.451 ms</td>
+      <td>0.9 %</td>
+    </tr>
+  </tbody>
+</table>
 
 ### 9- skip wasted iterations
 
@@ -719,7 +843,7 @@ The mirror stage was also tried in three ways: an untiled version that loops ove
 ![Mirror variants: no tile, 1D tile, 2D tile](./images/mirror_tile_experiments.png)
 
 Looking at the stage runtime distribution, most of the savings over vectorization came from panelling.
-
+# stopped here
 ![Runtime distribution across stages, vectorization versus panelling](./images/runtime_distribution_panelling.png)
 
 #TODO: report GFLOP/s for panelling with and without pairing, and for the three mirror variants.
