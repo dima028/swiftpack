@@ -933,86 +933,86 @@ The overall progression is shown in ![Figure 1](./images/correlation.png).
 
 The slides of the presentation *Optimizing Correlation*, in order.
 
-![Slide 1](./images/slides/slide_01.png)
+![Slide 1](./images/slide_01.png)
 
-![Slide 2](./images/slides/slide_02.png)
+![Slide 2](./images/slide_02.png)
 
-![Slide 3](./images/slides/slide_03.png)
+![Slide 3](./images/slide_03.png)
 
-![Slide 4](./images/slides/slide_04.png)
+![Slide 4](./images/slide_04.png)
 
-![Slide 5](./images/slides/slide_05.png)
+![Slide 5](./images/slide_05.png)
 
-![Slide 6](./images/slides/slide_06.png)
+![Slide 6](./images/slide_06.png)
 
-![Slide 7](./images/slides/slide_07.png)
+![Slide 7](./images/slide_07.png)
 
-![Slide 8](./images/slides/slide_08.png)
+![Slide 8](./images/slide_08.png)
 
-![Slide 9](./images/slides/slide_09.png)
+![Slide 9](./images/slide_09.png)
 
-![Slide 10](./images/slides/slide_10.png)
+![Slide 10](./images/slide_10.png)
 
-![Slide 11](./images/slides/slide_11.png)
+![Slide 11](./images/slide_11.png)
 
-![Slide 12](./images/slides/slide_12.png)
+![Slide 12](./images/slide_12.png)
 
-![Slide 13](./images/slides/slide_13.png)
+![Slide 13](./images/slide_13.png)
 
-![Slide 14](./images/slides/slide_14.png)
+![Slide 14](./images/slide_14.png)
 
-![Slide 15](./images/slides/slide_15.png)
+![Slide 15](./images/slide_15.png)
 
-![Slide 16](./images/slides/slide_16.png)
+![Slide 16](./images/slide_16.png)
 
-![Slide 17](./images/slides/slide_17.png)
+![Slide 17](./images/slide_17.png)
 
-![Slide 18](./images/slides/slide_18.png)
+![Slide 18](./images/slide_18.png)
 
-![Slide 19](./images/slides/slide_19.png)
+![Slide 19](./images/slide_19.png)
 
-![Slide 20](./images/slides/slide_20.png)
+![Slide 20](./images/slide_20.png)
 
-![Slide 21](./images/slides/slide_21.png)
+![Slide 21](./images/slide_21.png)
 
-![Slide 22](./images/slides/slide_22.png)
+![Slide 22](./images/slide_22.png)
 
-![Slide 23](./images/slides/slide_23.png)
+![Slide 23](./images/slide_23.png)
 
-![Slide 24](./images/slides/slide_24.png)
+![Slide 24](./images/slide_24.png)
 
-![Slide 25](./images/slides/slide_25.png)
+![Slide 25](./images/slide_25.png)
 
-![Slide 26](./images/slides/slide_26.png)
+![Slide 26](./images/slide_26.png)
 
-![Slide 27](./images/slides/slide_27.png)
+![Slide 27](./images/slide_27.png)
 
-![Slide 28](./images/slides/slide_28.png)
+![Slide 28](./images/slide_28.png)
 
-![Slide 29](./images/slides/slide_29.png)
+![Slide 29](./images/slide_29.png)
 
-![Slide 30](./images/slides/slide_30.png)
+![Slide 30](./images/slide_30.png)
 
-![Slide 31](./images/slides/slide_31.png)
+![Slide 31](./images/slide_31.png)
 
-![Slide 32](./images/slides/slide_32.png)
+![Slide 32](./images/slide_32.png)
 
-![Slide 33](./images/slides/slide_33.png)
+![Slide 33](./images/slide_33.png)
 
-![Slide 34](./images/slides/slide_34.png)
+![Slide 34](./images/slide_34.png)
 
-![Slide 35](./images/slides/slide_35.png)
+![Slide 35](./images/slide_35.png)
 
-![Slide 36](./images/slides/slide_36.png)
+![Slide 36](./images/slide_36.png)
 
-![Slide 37](./images/slides/slide_37.png)
+![Slide 37](./images/slide_37.png)
 
-![Slide 38](./images/slides/slide_38.png)
+![Slide 38](./images/slide_38.png)
 
-![Slide 39](./images/slides/slide_39.png)
+![Slide 39](./images/slide_39.png)
 
-![Slide 40](./images/slides/slide_40.png)
+![Slide 40](./images/slide_40.png)
 
-![Slide 41](./images/slides/slide_41.png)
+![Slide 41](./images/slide_41.png)
 
-![Slide 42](./images/slides/slide_42.png)
+![Slide 42](./images/slide_42.png)
