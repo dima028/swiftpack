@@ -7,7 +7,7 @@ Correlation can be defined as:
 - 0: no linear relationship.
 - -1: when one rises, the other falls in perfect lockstep.
 
-![Positively correlated, negatively correlated, and uncorrelated variables](./images/correlation_types.png)
+![Positively correlated, negatively correlated, and uncorrelated variables](../images/correlation_types.png)
 
 In our example today we are looking at a table with 512 columns (i.e. variables). Classic implementation of correlation in python would require that we compare every column with every other column and fill a 512 x 512 grid. Each cell holds the correlation between two variables. The diagonal is always 1, because a variable would always perfectly match itself. The grid is a mirror image of itself across the diagonal, because “A vs B” is going to have the same correlation value as “B vs A”.
 
@@ -19,8 +19,8 @@ In the code implementation we:
 
 For example, with 3 variables (height, weight and BMI) measured for 6 patients, the input is a 3 x 6 table of values and the output is a 3 x 3 matrix of correlations, symmetric across the diagonal:
 
-![Sample patients with height, weight, and BMI labelled](./images/correlation_inputs_outputs.png)
-![Example input table and output correlation matrix](./images/correlation_inputs_outputs_2.png)
+![Sample patients with height, weight, and BMI labelled](../images/correlation_inputs_outputs.png)
+![Example input table and output correlation matrix](../images/correlation_inputs_outputs_2.png)
 
 ## Code optimization
 
@@ -40,7 +40,7 @@ triangle.
 
 The five stages of the kernel and their FLOP counts are shown below. For N = M = 512 one call to the kernel is about 136 MFLOP.
 
-![The kernel: stages and FLOP counts](./images/kernel_flops.png)
+![The kernel: stages and FLOP counts](../images/kernel_flops.png)
 
 #### Hardware note
 All GFLOP/s numbers below are for N = M = 512 on the Dell Inspiron 5482 (Core i7-8565U, 4 cores, theoretical peak of 115.2 GFLOP/s). One call to the kernel is about 136 MFLOP (N*M*(M-1) + 7*N*M), so 1 GFLOP/s corresponds to roughly 136 ms per call.
@@ -478,7 +478,7 @@ touched.
 
 Tiling splits the upper triangle into tiles, and block pairing balances the work across the cores:
 
-![Tiling and block pairing](./images/correlation_tiling.png)
+![Tiling and block pairing](../images/correlation_tiling.png)
 
 The correlation matrix stage takes almost 50% less time after tiling, which makes sense as we're cutting the work in half and adding a new (almost negligible) mirror stage:
 
@@ -797,7 +797,7 @@ This was ultimately not a faster implementation as the roofline model shows us t
 
 The np.dot helper works on bs x bs tiles (i.e. 2D tile): each tile of corr is a partial sum over a block of k, accumulated with += over n / bs passes, and block pairing is needed to balance the triangle across threads.
 
-![np.dot helper animation](./images/np_dot_helper.gif)
+![np.dot helper animation](../images/np_dot_helper.gif)
 
 Panelling changes the unit of work. A panel is a horizontal strip of the corr matrix (i.e. 1D tile): bs rows by all of the columns from the diagonal onwards. We keep the entire row range in memory, so the final correlation values of the strip can be computed immediately with a single np.dot. The helper has no looping of its own:
 
@@ -812,7 +812,7 @@ def _block_helper_panel(dataT, corr, b, bs):
 
 The data is transposed once up front with dataT = np.ascontiguousarray(data.T), so each row of dataT is a variable and the dot products walk contiguous memory.
 
-![Panel helper animation](./images/panel_helper.gif)
+![Panel helper animation](../images/panel_helper.gif)
 
 Panels write to separate rows of corr, so they can run in parallel without worrying about race conditions.
 Since there is no race condition to avoid, the tile pairing from earlier is removed, which saves the overhead of setting it up.
@@ -837,7 +837,7 @@ Since there is no race condition to avoid, the tile pairing from earlier is remo
 
 The mirror stage was also tried in three ways: an untiled version that loops over the whole M x M matrix, a version that mirrors one panel row at a time (1D), and a version that mirrors tile by tile (2D, as in step 5).
 
-![Mirror variants: no tile, 1D tile, 2D tile](./images/mirror_tile_experiments.png)
+![Mirror variants: no tile, 1D tile, 2D tile](../images/mirror_tile_experiments.png)
 
 Looking at the stage runtime distribution, most of the savings over vectorization came from panelling.
 
@@ -907,7 +907,7 @@ def _block_helper_panel_mirror(dataT, corr, b, bs):
 
 The driver now only has one parallel loop, for p in prange(nb): _block_helper_panel_mirror(dataT, corr, p, bs), and the mean is scaled with np.multiply(mean, inv_float_n) instead of a loop. This gives 14.1 GFLOP/s.
 
-![Mirroring in the helper animation](./images/mirror_in_helper.gif)
+![Mirroring in the helper animation](../images/mirror_in_helper.gif)
 
 ### 14- panel sizes
 
@@ -925,7 +925,7 @@ def correlation_panel_64_26(data, corr, mean, stddev):
 
 A panel size of 64 was selected as the final configuration, but 128 also performed well against the N=M=512 data size.
 
-![GFLOP/s for panel sizes 16 to 512](./images/panel_sizes.png)
+![GFLOP/s for panel sizes 16 to 512](../images/panel_sizes.png)
 
 #TODO: add the GFLOP/s for each panel size, and the best result.
 
@@ -974,7 +974,7 @@ At the final configuration (panels of 64 for N = M = 512), 9% of the runtime goe
 
 #### Roofline model:
 
-![Figure 3](./images/correlation_roofline.png)
+![Figure 3](../images/correlation_roofline.png)
 
 The Intel MKL implementation sits at 39% of the roof.
 The previous best implementation (vectorization) sat at 34% of the roof, and at 87% of MKL.
@@ -984,92 +984,92 @@ The final steps are a small delta from the previously optimized code. The roofli
 
 #### Overall progression
 
-The overall progression is shown in ![Figure 1](./images/correlation_progression.png).
+The overall progression is shown in ![Figure 1](../images/correlation_progression.png).
 
 ## Appendix: PowerPoint printout
 
 The slides of the presentation *Optimizing Correlation*, in order.
 
-![Slide 1](./images/slide_01.png)
+![Slide 1](../images/slide_01.png)
 
-![Slide 2](./images/slide_02.png)
+![Slide 2](../images/slide_02.png)
 
-![Slide 3](./images/slide_03.png)
+![Slide 3](../images/slide_03.png)
 
-![Slide 4](./images/slide_04.png)
+![Slide 4](../images/slide_04.png)
 
-![Slide 5](./images/slide_05.png)
+![Slide 5](../images/slide_05.png)
 
-![Slide 6](./images/slide_06.png)
+![Slide 6](../images/slide_06.png)
 
-![Slide 7](./images/slide_07.png)
+![Slide 7](../images/slide_07.png)
 
-![Slide 8](./images/slide_08.png)
+![Slide 8](../images/slide_08.png)
 
-![Slide 9](./images/slide_09.png)
+![Slide 9](../images/slide_09.png)
 
-![Slide 10](./images/slide_10.png)
+![Slide 10](../images/slide_10.png)
 
-![Slide 11](./images/slide_11.png)
+![Slide 11](../images/slide_11.png)
 
-![Slide 12](./images/slide_12.png)
+![Slide 12](../images/slide_12.png)
 
-![Slide 13](./images/slide_13.png)
+![Slide 13](../images/slide_13.png)
 
-![Slide 14](./images/slide_14.png)
+![Slide 14](../images/slide_14.png)
 
-![Slide 15](./images/slide_15.png)
+![Slide 15](../images/slide_15.png)
 
-![Slide 16](./images/slide_16.png)
+![Slide 16](../images/slide_16.png)
 
-![Slide 17](./images/slide_17.png)
+![Slide 17](../images/slide_17.png)
 
-![Slide 18](./images/slide_18.png)
+![Slide 18](../images/slide_18.png)
 
-![Slide 19](./images/slide_19.png)
+![Slide 19](../images/slide_19.png)
 
-![Slide 20](./images/slide_20.png)
+![Slide 20](../images/slide_20.png)
 
-![Slide 21](./images/slide_21.png)
+![Slide 21](../images/slide_21.png)
 
-![Slide 22](./images/slide_22.png)
+![Slide 22](../images/slide_22.png)
 
-![Slide 23](./images/slide_23.png)
+![Slide 23](../images/slide_23.png)
 
-![Slide 24](./images/slide_24.png)
+![Slide 24](../images/slide_24.png)
 
-![Slide 25](./images/slide_25.png)
+![Slide 25](../images/slide_25.png)
 
-![Slide 26](./images/slide_26.png)
+![Slide 26](../images/slide_26.png)
 
-![Slide 27](./images/slide_27.png)
+![Slide 27](../images/slide_27.png)
 
-![Slide 28](./images/slide_28.png)
+![Slide 28](../images/slide_28.png)
 
-![Slide 29](./images/slide_29.png)
+![Slide 29](../images/slide_29.png)
 
-![Slide 30](./images/slide_30.png)
+![Slide 30](../images/slide_30.png)
 
-![Slide 31](./images/slide_31.png)
+![Slide 31](../images/slide_31.png)
 
-![Slide 32](./images/slide_32.png)
+![Slide 32](../images/slide_32.png)
 
-![Slide 33](./images/slide_33.png)
+![Slide 33](../images/slide_33.png)
 
-![Slide 34](./images/slide_34.png)
+![Slide 34](../images/slide_34.png)
 
-![Slide 35](./images/slide_35.png)
+![Slide 35](../images/slide_35.png)
 
-![Slide 36](./images/slide_36.png)
+![Slide 36](../images/slide_36.png)
 
-![Slide 37](./images/slide_37.png)
+![Slide 37](../images/slide_37.png)
 
-![Slide 38](./images/slide_38.png)
+![Slide 38](../images/slide_38.png)
 
-![Slide 39](./images/slide_39.png)
+![Slide 39](../images/slide_39.png)
 
-![Slide 40](./images/slide_40.png)
+![Slide 40](../images/slide_40.png)
 
-![Slide 41](./images/slide_41.png)
+![Slide 41](../images/slide_41.png)
 
-![Slide 42](./images/slide_42.png)
+![Slide 42](../images/slide_42.png)
