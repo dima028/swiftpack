@@ -527,6 +527,7 @@ The correlation matrix stage takes almost 50% less time after tiling, which make
     </tr>
   </tbody>
 </table>
+
 The benchmark also explores blocked variants that use `np.dot` on
 sub-blocks, with `np.ascontiguousarray` copies of the tiles
 (`data[k0:k1, i0:i1].T` and `data[k0:k1, j0:j1]`). These are
@@ -602,8 +603,7 @@ With the correlation matrix running through BLAS, the first three stages now mak
 
 To address the first point, we reorder the mean and standard deviation loops back to ij order from ji so that the inner loop is contiguous. The per-column sums accumulate into mean[j] and stddev[j], which means the two passes can no longer be fused. The number of divisions is also reduced: the scale factor 1 / (sqrt(N) * stddev[j]) is computed once per column into inv[j], and the center and reduce stage multiplies by it instead of dividing for each of the N*M elements.
 
-```
-python
+```python
 @njit(parallel=True, fastmath=True)
 def correlation_vector_8(data, corr, mean, stddev):
     n, m = data.shape
@@ -700,8 +700,7 @@ The runtime distribution across stages at this point:
 
 Because the correlation matrix is symmetric, only the upper triangle needs to be computed. Any iteration over the lower half is redundant, so the helper skips the cells where j <= i and relies on the mirror stage to fill in the rest:
 
-```
-python
+```python
 @njit(inline='always', fastmath=True)
 def _block_helper_skip_iters(data, corr, b, bs):
     n, m = data.shape
@@ -732,8 +731,7 @@ This did not help. The result was 19.2 GFLOP/s, a drop from the 31.7 GFLOP/s of 
 
 The tile size was also varied. Tiles of 0.5x, 2x, and 4x the original BLOCK_SIZE of 32 were tried, and all of them gave lower results than 32, so the change was rejected. The 4x version (bs = 128) reached 14.4 GFLOP/s:
 
-```
-python
+```python
 @njit(parallel=True, fastmath=True)
 def correlation_larger_tile_10(data, corr, mean, stddev):
     n, m = data.shape
@@ -748,8 +746,7 @@ There are two reasons to expect this. A 128 x 128 float64 tile is 128 KB, which 
 
 The np.dot helper hands the tile to a general-purpose BLAS np.dot routine. This microkernel experiment tries to beat the np.dot implementation with a small 4x4 register-tiled kernel that we write ourselves. Instead of updating corr[i, j] in memory on every iteration of k, a small tile of corr is held in scalar accumulators for the whole k loop:
 
-```
-python
+```python
 @njit(inline='always', fastmath=True)
 def _block_helper_microkernel_d(data, corr, b, bs):
     n, m = data.shape
@@ -804,8 +801,7 @@ The np.dot helper works on bs x bs tiles (i.e. 2D tile): each tile of corr is a 
 
 Panelling changes the unit of work. A panel is a horizontal strip of the corr matrix (i.e. 1D tile): bs rows by all of the columns from the diagonal onwards. We keep the entire row range in memory, so the final correlation values of the strip can be computed immediately with a single np.dot. The helper has no looping of its own:
 
-```
-python
+```python
 @njit(inline='always', fastmath=True)
 def _block_helper_panel(dataT, corr, b, bs):
     m = dataT.shape[0]
@@ -821,8 +817,8 @@ The data is transposed once up front with dataT = np.ascontiguousarray(data.T), 
 Panels write to separate rows of corr, so they can run in parallel without worrying about race conditions.
 Since there is no race condition to avoid, the tile pairing from earlier is removed, which saves the overhead of setting it up.
 
-```
-python
+```python
+ ...
     dataT = np.ascontiguousarray(data.T)   # one pass
 
     for p in prange(nb):
@@ -836,6 +832,7 @@ python
             corr[i, i] = 1.0
             for j in range(i + 1, m):
                 corr[j, i] = corr[i, j]
+  ...
 ```
 
 The mirror stage was also tried in three ways: an untiled version that loops over the whole M x M matrix, a version that mirrors one panel row at a time (1D), and a version that mirrors tile by tile (2D, as in step 5).
@@ -843,8 +840,52 @@ The mirror stage was also tried in three ways: an untiled version that loops ove
 ![Mirror variants: no tile, 1D tile, 2D tile](./images/mirror_tile_experiments.png)
 
 Looking at the stage runtime distribution, most of the savings over vectorization came from panelling.
-# stopped here
-![Runtime distribution across stages, vectorization versus panelling](./images/runtime_distribution_panelling.png)
+
+<table>
+  <thead>
+    <tr>
+      <th rowspan="2">Kernel</th>
+      <th colspan="2">Mean & Standard Deviation</th>
+      <th colspan="2">Center & Reduce</th>
+      <th colspan="2">Correlation Matrix</th>
+      <th colspan="2">Mirror</th>
+    </tr>
+    <tr>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Vectorization</td>
+      <td>0.438 ms</td>
+      <td>8.0 %</td>
+      <td>0.152 ms</td>
+      <td>2.8 %</td>
+      <td>4.568 ms</td>
+      <td>83.0 %</td>
+      <td>0.344 ms</td>
+      <td>6.3 %</td>
+    </tr>
+    <tr>
+      <td>Panel helper</td>
+      <td>0.467 ms</td>
+      <td>10.1 %</td>
+      <td>3.3 ms</td>
+      <td>1.1 %</td>
+      <td>3.671 ms</td>
+      <td>79.6 %</td>
+      <td>0.324 ms</td>
+      <td>7.0 %</td>
+    </tr>
+  </tbody>
+</table>
 
 #TODO: report GFLOP/s for panelling with and without pairing, and for the three mirror variants.
 
@@ -852,8 +893,7 @@ Looking at the stage runtime distribution, most of the savings over vectorizatio
 
 With panelling, the helper produces final correlation values immediately, without needing the partial sums from before. That means the mirror can happen as we go, instead of in a separate stage. This saves the extra loop over half of the triangle (N*M/2 fetches and N*M/2 assignments):
 
-```
-python
+```python
 @njit(inline='always', fastmath=True)
 def _block_helper_panel_mirror(dataT, corr, b, bs):
     i0 = b * bs
@@ -873,8 +913,7 @@ The driver now only has one parallel loop, for p in prange(nb): _block_helper_pa
 
 Finally, the panel height bs was swept: 8, 16, 32, 64, 128, 256, and 512. Larger panels make better use of memory resources, and since the kernel is not memory bound, this is a good step.
 
-```
-python
+```python
 @njit(parallel=True, fastmath=True)
 def correlation_panel_64_26(data, corr, mean, stddev):
     ...
@@ -894,40 +933,58 @@ A panel size of 64 was selected as the final configuration, but 128 also perform
 
 At the final configuration (panels of 64 for N = M = 512), 9% of the runtime goes to computing the mean and standard deviation and almost 7% to centering and reducing the data; the remainder is the correlation matrix. As N and M increase, the correlation matrix stage dominates the runtime even more, so any further optimization needs to keep targeting it to scale.
 
-![Final runtime distribution across stages](./images/runtime_distribution_final.png)
+<table>
+  <thead>
+    <tr>
+      <th rowspan="2">Matrix size</th>
+      <th colspan="2">Mean & Standard Deviation</th>
+      <th colspan="2">Center & Reduce</th>
+      <th colspan="2">Correlation Matrix</th>
+    </tr>
+    <tr>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+      <th>runtime</th>
+      <th>% of kernel runtime</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>512x512</td>
+      <td>0.467 ms</td>
+      <td>9.3 %</td>
+      <td>0.345 ms</td>
+      <td>6.9 %</td>
+      <td>4.201 ms</td>
+      <td>83.8 %</td>
+    </tr>
+    <tr>
+      <td>2048x2048</td>
+      <td>6.811 ms</td>
+      <td>2.3 %</td>
+      <td>4.727 ms</td>
+      <td>1.6 %</td>
+      <td>283.630 ms</td>
+      <td>96.1 %</td>
+    </tr>
+  </tbody>
+</table>
 
 #### Roofline model:
 
-![Figure 3](./images/roofline_model.png)
+![Figure 3](./images/correlation_roofline.png)
 
 The Intel MKL implementation sits at 39% of the roof.
 The previous best implementation (vectorization) sat at 34% of the roof, and at 87% of MKL.
 The final implementation sits at 35% of the roof, and at 90% of MKL.
 
-The final steps are a small delta from the previously optimized code. The roofline also shows the problem is compute bound, which means cheaper mirroring (a cheaper way to fill the lower triangle) would not scale as the matrix grows.
-
-#### Table summary
-![Figure 2](./images/bench_results.png)
-
-Step	Change	GFLOP/s	Abs Speedup	Rel Speedup
-0	Naive Python	0.004	1x	1x
-1	Loop fusion and @njit	0.5	125x	125x
-2	Loop order	1.6	400x	3.2x
-3	fastmath	1.7	425x	1.06x
-4	Parallelizing loops	2.5	625x	1.47x
-5	Tiling	3.5	875x	1.4x
-6	np.dot on tiles using BLAS	19.5	4,875x	5.57x
-7	Hoist	20.2	5,050x	1.04x
-8	Vectorization	31.7	7,925x	1.57x
-9	Skip wasted iterations	19.2	4,800x	0.61x
-10	Use larger tile sizes	14.4	3,600x	0.75x
-14	Trimming	11.0	#TODO	#TODO
-15	Mirror in the helper	14.1	#TODO	1.28x
-Note: Speedups are computed from the GFLOP/s column. The reference points are Intel MKL at 30 GFLOP/s (1 thread) and 36.6 GFLOP/s (4 threads). The peak of the machine is 115.2 GFLOP/s.
+The final steps are a small delta from the previously optimized code. The roofline also shows the problem is compute bound, which means cheaper mirroring (a cheaper way to fill the lower triangle) would not scale as the matrix grows. Next steps rather must focus on optimizing the computation in the correlation matrix stage.
 
 #### Overall progression
 
-The overall progression is shown in ![Figure 1](./images/correlation.png).
+The overall progression is shown in ![Figure 1](./images/correlation_progression.png).
 
 ## Appendix: PowerPoint printout
 
