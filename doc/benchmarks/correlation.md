@@ -218,25 +218,25 @@ The following table highlights the average GFLOPS for permutations across the fi
 
 | Permutation name     | Mean | Std dev | Combined? | GFLOPS |
 | -------------------- |------|---------|-----------| ------ |
-| 3_order_1and2_jii    | ji   | ji      | Y         | 0.6604 |
-| 3_order_1and2_ij_ji  | ij   | ji      | N/A       | 0.6132 |
-| 3_order_1and2_ji_ij  | ji   | ij      | N/A       | 0.6464 |
-| 3_order_1and2_ij_ij  | ij   | ij      | N         | 0.6138 |
+| 2_order_1and2_jii    | ji   | ji      | Y         | 0.6604 |
+| 2_order_1and2_ij_ji  | ij   | ji      | N/A       | 0.6132 |
+| 2_order_1and2_ji_ij  | ji   | ij      | N/A       | 0.6464 |
+| 2_order_1and2_ij_ij  | ij   | ij      | N         | 0.6138 |
 
-It was found that *3_order_1and2_jii* performs the best of all the permutations of the first two loops. With respect to the third loop (i.e. center and reduce data), the same analysis was performed in order to evaluate performance between permutations:
+It was found that *2_order_1and2_jii* performs the best of all the permutations of the first two loops. With respect to the third loop (i.e. center and reduce data), the same analysis was performed in order to evaluate performance between permutations:
 
 | Permutation name     | Cntr+red | Combined? | run 1 | run 2 | run 3 | run 4 | run 5 | avg |
 | -------------------- |----------|-----------| ----- | ----- | ----- | ----- | ----- | ----- |
-|3_order_3_ij          | ij       | N/A       | 0.497 | 0.566 | 0.597 | 0.550 | 0.577 | 0.5574
-|3_order_3_ji          | ji       | N         | 0.554 | 0.580 | 0.521 | 0.576 | 0.585 | 0.5632
-|3_order_1and2and3_jiii| ji       | Y         | 0.530 | 0.505 | 0.541 | 0.582 | 0.599 | 0.5514
+|2_order_3_ij          | ij       | N/A       | 0.497 | 0.566 | 0.597 | 0.550 | 0.577 | 0.5574
+|2_order_3_ji          | ji       | N         | 0.554 | 0.580 | 0.521 | 0.576 | 0.585 | 0.5632
+|2_order_1and2and3_jiii| ji       | Y         | 0.530 | 0.505 | 0.541 | 0.582 | 0.599 | 0.5514
 
-It was found that *3_order_3_ji* was the most efficient of the permutations 40% of the time and it had the highest average GFLOPS of the permutations of the last loop. With respect to the fourth and final loop (i.e. the correlation matrix), the same analysis was performed in order to evaluate performance between permutations. For brevity, only data from the top 2 performing permutations will be included:
+It was found that *2_order_3_ji* was the most efficient of the permutations 40% of the time and it had the highest average GFLOPS of the permutations of the last loop. With respect to the fourth and final loop (i.e. the correlation matrix), the same analysis was performed in order to evaluate performance between permutations. For brevity, only data from the top 2 performing permutations will be included:
 
 | Permutation   | Corr mtx | run 1 | run 2 | run 3 | run 4 | run 5 | avg    |
 | ------------- |----------|-------|-------|-------|-------|-------| ------ |
-| 3_order_4_ikj | ikj      | 1.302 | 1.250 | 1.079 | 1.082 | 1.221 | 1.1868 |
-| 3_order_4_kij | kij      | 1.212 | 1.287 | 1.292 | 1.244 | 1.315 | 1.2700 |
+| 2_order_4_ikj | ikj      | 1.302 | 1.250 | 1.079 | 1.082 | 1.221 | 1.1868 |
+| 2_order_4_kij | kij      | 1.212 | 1.287 | 1.292 | 1.244 | 1.315 | 1.2700 |
 
 It was found that kij outperforms ikj 80% of the time, and has a better overall GFLOPS score. 
 
@@ -247,7 +247,7 @@ Thus, the permutations selected were:
 - correlation matrix: kij
 
 ```python
-def correlation_opt_flags_3(data, corr, mean, stddev): #j(ii) ji kij
+def correlation_opt_flags_2(data, corr, mean, stddev): #j(ii) ji kij
     n, m = data.shape
     float_n = float(n)
 
@@ -393,7 +393,7 @@ def correlation_parallel_IJkj_4(data, corr, mean, stddev): #jii ij IJkj
 
 ### 5- tiling parallel
 
-The next optimization is loop tiling. Instead of processing the entire matrix in one pass, we work on sub-blocks that fit better into cache. Here, we use a helper function to maintain code readability and SRP , but we use the annotation inline='always' to indicate to the compiler that this helper function should actually be treated as inline code rather than a separate function, in order to keep excess overhead costs low. We use a tile size of 32 as it fits in L1, and is a factor of 512 producing 16 blocks which can distribute the work across 4 cores. Larger tiles may produce fewer tiles and consequently uneven work load across cores. 
+The next optimization is loop tiling. Instead of processing the entire matrix in one pass, we work on sub-blocks that fit better into cache. Here, we use a helper function to maintain code readability and SRP , but we use the annotation inline='always' to indicate to the compiler that this helper function should actually be treated as inline code rather than a separate function, in order to keep excess overhead costs low. We use a tile size of 32 as it fits in L1, and is a factor of 512 producing 16 blocks which can distribute the work across 4 cores. We also experimented with a tile-size of 16, 64, and 128 but ultimately 32 proved to be the best fit. This may be as larger tiles produce fewer tiles and consequently uneven work load across cores, and smaller tiles have to pay more overhead to set up more tiles, while benefitting from less data reuse per tile.
 
 ``` python
 @njit(inline='always', fastmath=True)
@@ -533,7 +533,6 @@ sub-blocks, with `np.ascontiguousarray` copies of the tiles
 (`data[k0:k1, i0:i1].T` and `data[k0:k1, j0:j1]`). These are
 closer to a high-performance BLAS-style kernel, but each tile allocates a
 result and two copies, so they only pay off when the tile is large enough
-(#TODO: report best `BLOCK_SIZE` found).
 
 ### 6- blocking np dot
 
@@ -696,104 +695,7 @@ The runtime distribution across stages at this point:
   </tbody>
 </table>
 
-### 9- skip wasted iterations
-
-Because the correlation matrix is symmetric, only the upper triangle needs to be computed. Any iteration over the lower half is redundant, so the helper skips the cells where j <= i and relies on the mirror stage to fill in the rest:
-
-```python
-@njit(inline='always', fastmath=True)
-def _block_helper_skip_iters(data, corr, b, bs):
-    n, m = data.shape
-    i0 = b * bs
-    i1 = min(i0 + bs, m)
-
-    for i in range(i0, i1):
-        corr[i, i] = 1.0
-        for j in range(i + 1, m):
-            corr[i, j] = 0.0
-
-    for k0 in range(0, n, bs):
-        k1 = min(k0 + bs, n)
-        for j0 in range(i0, m, bs):
-            j1 = min(j0 + bs, m)
-            for i in range(i0, i1):
-                js = max(j0, i + 1) # only perform upper triangle, then mirror
-                for k in range(k0, k1):
-                    dik = data[k, i]
-                    for j in range(js, j1):
-                        corr[i, j] += dik * data[k, j]
-```
-This did not help. The result was 19.2 GFLOP/s, a drop from the 31.7 GFLOP/s of vectorization, so the change was not carried forward and the later steps build on step 8.
-
-#TODO: in the benchmark file correlation_skip_iters_9 still calls _block_helper_np_dot, not _block_helper_skip_iters. Confirm which version produced the 19.2 GFLOP/s, and explain why it is slower.
-
-### 10- larger tiles
-
-The tile size was also varied. Tiles of 0.5x, 2x, and 4x the original BLOCK_SIZE of 32 were tried, and all of them gave lower results than 32, so the change was rejected. The 4x version (bs = 128) reached 14.4 GFLOP/s:
-
-```python
-@njit(parallel=True, fastmath=True)
-def correlation_larger_tile_10(data, corr, mean, stddev):
-    n, m = data.shape
-    ...
-    bs = int(BLOCK_SIZE * 4)
-    ...
-```
-
-There are two reasons to expect this. A 128 x 128 float64 tile is 128 KB, which no longer fits in the 32 KB L1 data cache. And with bs = 128 there are only nb = 4 blocks, so after pairing the prange has just 2 iterations to spread across 4 cores, and half of the cores sit idle. A block size of 32 fits nicely in the L1 data cache, and leaves nb = 16 blocks to spread across 4 cores, which allows for more even distribution of labour across the cores.
-
-### 11- microkernels
-
-The np.dot helper hands the tile to a general-purpose BLAS np.dot routine. This microkernel experiment tries to beat the np.dot implementation with a small 4x4 register-tiled kernel that we write ourselves. Instead of updating corr[i, j] in memory on every iteration of k, a small tile of corr is held in scalar accumulators for the whole k loop:
-
-```python
-@njit(inline='always', fastmath=True)
-def _block_helper_microkernel_d(data, corr, b, bs):
-    n, m = data.shape
-    i0 = b * bs
-    i1 = min(i0 + bs, m)
-
-    for i in range(i0, i1):
-        corr[i, i] = 1.0
-
-    for k0 in range(0, n, bs):
-        k1 = min(k0 + bs, n)
-        for j0 in range(i0, m, bs):
-            j1 = min(j0 + bs, m)
-            for ii in range(i0, i1, 4):
-                for jj in range(j0, j1, 4):
-                    c00 = 0.0; c01 = 0.0; c02 = 0.0; c03 = 0.0
-                    c10 = 0.0; c11 = 0.0; c12 = 0.0; c13 = 0.0
-                    c20 = 0.0; c21 = 0.0; c22 = 0.0; c23 = 0.0
-                    c30 = 0.0; c31 = 0.0; c32 = 0.0; c33 = 0.0
-                    for k in range(k0, k1):
-                        a0 = data[k, ii];     a1 = data[k, ii + 1]
-                        a2 = data[k, ii + 2]; a3 = data[k, ii + 3]
-                        b0 = data[k, jj];     b1 = data[k, jj + 1]
-                        b2 = data[k, jj + 2]; b3 = data[k, jj + 3]
-                        c00 += a0 * b0; c01 += a0 * b1; c02 += a0 * b2; c03 += a0 * b3
-                        c10 += a1 * b0; c11 += a1 * b1; c12 += a1 * b2; c13 += a1 * b3
-                        c20 += a2 * b0; c21 += a2 * b1; c22 += a2 * b2; c23 += a2 * b3
-                        c30 += a3 * b0; c31 += a3 * b1; c32 += a3 * b2; c33 += a3 * b3
-                    # add the 16 accumulators into corr[ii:ii+4, jj:jj+4]
-                    corr[ii, jj] += c00
-                    ...
-                    corr[ii + 3, jj + 3] += c33
-```
-
-Holding 16 independent accumulators hides floating-point latency, removes the per-iteration store to corr (which is also an aliasing barrier that limits vectorization), and gives the compiler fixed trip counts to unroll. Each loaded value of a and b is reused 4 times.
-
-Three variants were tried:
-
-- 4 x 4 microkernel over the upper triangle, then mirroring to the lower triangle
-- 2 x 2 microkernel over the upper triangle, then mirroring to the lower triangle
-- 4 x 4 microkernel over the whole matrix, with no mirror stage
-
-This was ultimately not a faster implementation as the roofline model shows us that the problem is compute bound, not memory bound, and a microkernel ultimately is optimized to enable memory-bound models a better capacity to reuse data.
-
-#TODO: report the GFLOP/s of the 4x4, 2x2, and no-mirror microkernels and how they compare with np.dot.
-
-### 12- panelling
+### 9- panelling
 
 The np.dot helper works on bs x bs tiles (i.e. 2D tile): each tile of corr is a partial sum over a block of k, accumulated with += over n / bs passes, and block pairing is needed to balance the triangle across threads.
 
@@ -810,7 +712,7 @@ def _block_helper_panel(dataT, corr, b, bs):
     corr[i0:i1, i0:] = np.dot(dataT[i0:i1], dataT[i0:].T)
 ```
 
-The data is transposed once up front with dataT = np.ascontiguousarray(data.T), so each row of dataT is a variable and the dot products walk contiguous memory.
+The data is transposed once up front in the driver with `dataT = np.ascontiguousarray(data.T)`, so each row of `dataT` is a variable and the dot products walk contiguous memory.
 
 ![Panel helper animation](../images/panel_helper.gif)
 
@@ -835,11 +737,7 @@ Since there is no race condition to avoid, the tile pairing from earlier is remo
   ...
 ```
 
-The mirror stage was also tried in three ways: an untiled version that loops over the whole M x M matrix, a version that mirrors one panel row at a time (1D), and a version that mirrors tile by tile (2D, as in step 5).
-
-![Mirror variants: no tile, 1D tile, 2D tile](../images/mirror_tile_experiments.png)
-
-Looking at the stage runtime distribution, most of the savings over vectorization came from panelling.
+Looking at the stage runtime distribution, most of the savings from panelling were savings attributed to the correlation matrix.
 
 <table>
   <thead>
@@ -887,9 +785,101 @@ Looking at the stage runtime distribution, most of the savings over vectorizatio
   </tbody>
 </table>
 
-#TODO: report GFLOP/s for panelling with and without pairing, and for the three mirror variants.
+### 10- microkernels
 
-### 13- mirror in the helper
+The np.dot helper hands the tile to a general-purpose BLAS np.dot routine. This microkernel experiment tries to beat the np.dot implementation with a small 4x4 register-tiled kernel that we write ourselves. Instead of updating corr[i, j] in memory on every iteration of k, a small tile of corr is held in scalar accumulators for the whole k loop:
+
+```python
+@njit(inline='always', fastmath=True)
+def _block_helper_microkernel_2D_10(data, corr, b, bs):
+    n, m = data.shape
+    i0 = b * bs
+    i1 = min(i0 + bs, m)
+
+    for i in range(i0, i1):
+        corr[i, i] = 1.0
+
+    for k0 in range(0, n, bs):
+        k1 = min(k0 + bs, n)
+        for j0 in range(i0, m, bs):
+            j1 = min(j0 + bs, m)
+            for ii in range(i0, i1, 4):
+                for jj in range(j0, j1, 4):
+                    c00 = 0.0; c01 = 0.0; c02 = 0.0; c03 = 0.0
+                    c10 = 0.0; c11 = 0.0; c12 = 0.0; c13 = 0.0
+                    c20 = 0.0; c21 = 0.0; c22 = 0.0; c23 = 0.0
+                    c30 = 0.0; c31 = 0.0; c32 = 0.0; c33 = 0.0
+                    for k in range(k0, k1):
+                        a0 = data[k, ii];     a1 = data[k, ii + 1]
+                        a2 = data[k, ii + 2]; a3 = data[k, ii + 3]
+                        b0 = data[k, jj];     b1 = data[k, jj + 1]
+                        b2 = data[k, jj + 2]; b3 = data[k, jj + 3]
+                        c00 += a0 * b0; c01 += a0 * b1; c02 += a0 * b2; c03 += a0 * b3
+                        c10 += a1 * b0; c11 += a1 * b1; c12 += a1 * b2; c13 += a1 * b3
+                        c20 += a2 * b0; c21 += a2 * b1; c22 += a2 * b2; c23 += a2 * b3
+                        c30 += a3 * b0; c31 += a3 * b1; c32 += a3 * b2; c33 += a3 * b3
+                    # add the 16 accumulators into corr[ii:ii+4, jj:jj+4]
+                    corr[ii, jj] += c00
+                    ...
+                    corr[ii + 3, jj + 3] += c33
+```
+
+Holding 16 independent accumulators hides floating-point latency, removes the per-iteration store to corr (which is also an aliasing barrier that limits vectorization), and gives the compiler fixed trip counts to unroll. Each loaded value of a and b is reused 4 times.
+
+Three variants were tried:
+
+- 4 x 4 microkernel over the upper triangle, then mirroring to the lower triangle
+- 2 x 2 microkernel over the upper triangle, then mirroring to the lower triangle
+- 4 x 4 microkernel over the whole matrix, with no mirror stage
+
+| dimensions  | 1D/2D? | mirror stage? | GFLOPS |
+| ----------- | ------ | ------------- | ------ |
+| n/a (np.dot)| n/a    | Yes           | 18.38  |
+| 4x4         | 2D     | Yes           | 11.15  |
+| 4x4         | 2D     | No            | 5.69   |
+| 2x2         | 1D     | Yes           | 7.05   |
+
+This was ultimately not a faster implementation as the roofline model shows us that the problem is compute bound, not memory bound, and a microkernel ultimately is optimized to enable memory-bound models a better capacity to reuse data.
+
+### 11- 1D, 2D, and no mirror tiles
+
+We experimented with the mirror stage in three ways: an untiled version that loops over the whole M x M matrix, a version that mirrors one panel row at a time (1D tile), and a version that mirrors tile by tile (2D tile, as in step 5).
+
+![Mirror variants: no tile, 1D tile, 2D tile](../images/mirror_tile_experiments.png)
+
+It was found that the 1D tile performed best, however by a very thin margin, as it sits in the "Goldilocks zone" of data reuse versus overhead due to tile preparation compared to the 2D tile and no tile versions.
+
+### 12- panel helper
+
+The tile pairing from earlier is removed as we might expect to see a modest speedup from removing the code responsible for the overhead of setting it up.
+
+```python
+@njit(parallel=True, fastmath=True)
+def correlation_panel_no_pairs_12(data, corr, mean, stddev):
+    ...
+    for p in prange(nb):
+        _block_helper_panel(dataT, corr, p, bs)
+    ...
+```
+We don't actually see any speed-up from removing the tile\panel pairing, so we reject this change. This is likely as the pairing logic ensure for a more even distribution of labour across the threads, and by removing it we may end up in positions where some threads are given larger panels to process while other threads get shorter panels; finish their work quickly; then sit idle. Thus, we decide to keep the tile\panel pairing logic.
+
+### 13- trimmed helper (replaced vars with global constants where possible)
+
+Two small clean-ups to the panel version were implemented:
+- `n, m = data.shape` is replaced with the global constants `N` and `M`. Numba freezes globals at compile time, so every loop bound is a known constant, which gives the compiler more room to unroll and vectorize.
+- The helper is cut down by a single line: global constant `M` is used in place of fetching the dimension `m` from the matrix size.
+
+```python
+@njit(inline='always', fastmath=True)
+def _block_helper_trim(dataT, corr, b, bs):
+    i0 = b * bs
+    i1 = min(i0 + bs, M)
+    corr[i0:i1, i0:] = np.dot(dataT[i0:i1], dataT[i0:].T)
+```
+
+As expected, modest changes are rewarded only with modest gains. 
+
+### 14- mirror in the helper
 
 With panelling, the helper produces final correlation values immediately, without needing the partial sums from before. That means the mirror can happen as we go, instead of in a separate stage. This saves the extra loop over half of the triangle (N*M/2 fetches and N*M/2 assignments):
 
@@ -909,13 +899,13 @@ The driver now only has one parallel loop, for p in prange(nb): _block_helper_pa
 
 ![Mirroring in the helper animation](../images/mirror_in_helper.gif)
 
-### 14- panel sizes
+### 15- panel sizes
 
-Finally, the panel height bs was swept: 8, 16, 32, 64, 128, 256, and 512. Larger panels make better use of memory resources, and since the kernel is not memory bound, this is a good step.
+Finally, the panel height bs was swept: 8, 16, 32, 64, 128, 256, and 512. Larger panels make better use of memory resource and reuse, and since the kernel is not memory bound, this is a good step.
 
 ```python
 @njit(parallel=True, fastmath=True)
-def correlation_panel_64_26(data, corr, mean, stddev):
+def correlation_panel_64_15(data, corr, mean, stddev):
     ...
     bs = 64
     ...
@@ -923,13 +913,11 @@ def correlation_panel_64_26(data, corr, mean, stddev):
         _block_helper_panel_mirror(dataT, corr, p, bs)
 ```
 
-A panel size of 64 was selected as the final configuration, but 128 also performed well against the N=M=512 data size.
+A panel size of 64 was selected as the final configuration, but 128 also performed competitively well against the N=M=512 data size.
 
 ![GFLOP/s for panel sizes 16 to 512](../images/panel_sizes.png)
 
-#TODO: add the GFLOP/s for each panel size, and the best result.
-
-### Final runtime distribution and roofline
+## Final runtime distribution and roofline
 
 At the final configuration (panels of 64 for N = M = 512), 9% of the runtime goes to computing the mean and standard deviation and almost 7% to centering and reducing the data; the remainder is the correlation matrix. As N and M increase, the correlation matrix stage dominates the runtime even more, so any further optimization needs to keep targeting it to scale.
 
