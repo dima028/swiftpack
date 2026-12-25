@@ -34,6 +34,6 @@ class AutoTileAndParallelizeScheduler(Scheduler):
             # 4. Unroll loop 'j' for better instruction-level parallelism
             (LoopUnrolling, {"loop_var": "j", "factor": 32}),
             # 5. Parallelize loop 'i' loop across CPU cores
-            (LoopParallelism, {"loop_var": "k"}),
+            (LoopParallelism, {"loop_var": "i"}),
         ]
 
